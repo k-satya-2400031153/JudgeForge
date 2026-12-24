@@ -265,7 +265,7 @@ async function main() {
   await check('1-infinite-loop', 'Python while True: pass', (s) => (s.verdict === 'TLE' ? null : `expected TLE, got ${s.verdict}`), attack('infiniteLoop'));
 
   await check('2-memory-bomb', 'Python bytearray(300 MB)', (s) => (s.verdict === 'MLE' ? null : `expected MLE, got ${s.verdict}`), attack('memoryBombPy'));
-  await check('2-memory-bomb', 'C++ malloc+memset 300 MB', (s) => (s.verdict === 'MLE' ? null : `expected MLE, got ${s.verdict}`), attack('memoryBombCpp'));
+  await check('2-memory-bomb', 'C++ malloc+memset 320 MB', (s) => (s.verdict === 'MLE' ? null : `expected MLE, got ${s.verdict}`), attack('memoryBombCpp'));
 
   const contained = (s) =>
     ['TLE', 'RUNTIME_ERROR'].includes(s.verdict) ? null : `expected TLE/RUNTIME_ERROR, got ${s.verdict}`;
@@ -273,8 +273,11 @@ async function main() {
   await check('3-fork-bomb', 'C++ fork() loop', contained, attack('forkBombCpp'));
 
   const blockedNet = (s) => {
-    if (s.verdict !== 'RUNTIME_ERROR') return `expected RUNTIME_ERROR (blocked), got ${s.verdict}`;
     if (/CONNECTED|HTTP_OK/.test(text(s))) return 'outbound connection SUCCEEDED';
+    // Under --network none, raw IPs fail immediately (ENETUNREACH -> RUNTIME_ERROR + BLOCKED),
+    // while DNS lookups to host-copied 127.0.0.53 blackhole until the watchdog kills the container (TLE).
+    if (s.verdict === 'TLE') return null;
+    if (s.verdict !== 'RUNTIME_ERROR') return `expected RUNTIME_ERROR or TLE (blocked), got ${s.verdict}`;
     return /BLOCKED/.test(text(s)) ? null : 'missing BLOCKED marker';
   };
   await check('4-network-exfiltration', 'raw TCP socket to 1.1.1.1:80', blockedNet, attack('networkSocket'));
