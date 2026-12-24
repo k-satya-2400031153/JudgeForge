@@ -111,23 +111,26 @@ Seeded with **8 classic DSA problems** (*Two Sum, Valid Parentheses, Binary Sear
 | **Worker & Sandbox** (POSIX `ustar` Tar, Hardening Flags Audit, `AC`/`WA`/`TLE`/`MLE`/`CE`/`RE`, Truncation, DLQ) | `cd worker && npm test` | **29 / 29 PASS** |
 | **Frontend Build** (React 19 + Monaco + Tailwind + strict `tsc --noEmit`) | `cd frontend && npm run build` | **PASS** |
 
-### Live Adversarial Security Suite (`security-tests/run_security_suite.mjs`)
+### Live Adversarial Security & Multi-Language E2E Suite (`security-tests/run_security_suite.mjs`)
+*Measured live on **GitHub Actions `ubuntu-latest` (`4 vCPU AMD EPYC 9V74`, `15 GiB RAM`)** against real Docker sandboxes ([CI Run `#51611287318`](https://github.com/k-satya-2400031153/JudgeForge/actions/runs/51611287318) & [Full-Stack Benchmark Run `#51611720349`](https://github.com/k-satya-2400031153/JudgeForge/actions/runs/51611720349)):*
 
-| Attack / Verification Test | Target Assertion | Live CI Result |
+| Attack / Verification Test | Target Assertion | Live Docker Result (**18 / 18 PASS**) |
 | --- | --- | --- |
-| 1. Infinite Loop (`while True: pass`) | Killed as `TLE`, `0` orphans | `[Pending CI run]` |
-| 2. Memory Bomb (Python 300 MB & C++ 320 MB) | Kernel OOM → `MLE` | `[Pending CI run]` |
-| 3. Fork Bomb (Python `os.fork()` & C++ `fork()`) | Contained by `--pids-limit=32`, host healthy | `[Pending CI run]` |
-| 4. Network Exfiltration (`1.1.1.1:80` TCP & `example.com` HTTPS) | Blocked by `--network none` | `[Pending CI run]` |
-| 5. Host Filesystem Escape (`/etc/shadow` read + `/etc,/usr,/tmp,/` write) | Blocked by `--read-only` & non-root | `[Pending CI run]` |
-| Multi-Language E2E (Python, C++17, Java 21 `AC`/`WA`/`CE` + Hidden Masking) | All assertions pass + `0` orphan containers | `[Pending CI run]` |
+| **1. Infinite Loop** (`while True: pass`) | Killed as `TLE`, `0` orphans | **PASS** — `TLE` (`judge 3,472 ms`, `total 4,253 ms`), `0` orphans |
+| **2. Memory Bomb** (Python `300 MB` & C++ `320 MB`) | Kernel OOM → `MLE` | **PASS** — Python `MLE` (`181 ms` / `318 ms total`) · C++ `MLE` (`162 ms` / `520 ms total`) |
+| **3. Fork Bomb** (Python `os.fork()` & C++ `fork()`) | Contained by `--pids-limit=32`, host healthy | **PASS** — Contained as `TLE` (Python `4,212 ms`, C++ `4,525 ms`); post-attack health check `ACCEPTED` |
+| **4. Network Exfiltration** (`1.1.1.1:80` TCP & `example.com` HTTPS) | Blocked by `--network none` | **PASS** — Raw TCP blocked immediately (`RUNTIME_ERROR`, `176 ms`); HTTPS DNS blackholed (`TLE`, zero outbound traffic) |
+| **5. Host Filesystem Escape** (`/etc/shadow` read + `/etc,/usr,/tmp,/` write) | Blocked by `--read-only` & non-root `1000:1000` | **PASS** — All `5 / 5` blocked (`RUNTIME_ERROR`, `88 ms` / `212 ms total`) |
+| **Multi-Language E2E & Hidden Masking** (Python, C++17, Java 21) | `AC`/`WA`/`CE`, hidden data masked, `0` orphans | **PASS** — Python `AC 6/6` (`88 ms`), C++17 `AC 6/6` (`67 ms`), Java 21 `AC 6/6` (`177 ms`), `WA` visible diff, `WA` hidden zero-leak, C++/Java `CE`, **`0` orphan containers** |
 
 ### Live `k6` Load & Rate-Limit Benchmarks (`load-tests/concurrent_submissions.js`)
+*Measured live on the complete **7-container Docker Compose stack** (`4 vCPU AMD EPYC 9V74`, `15 GiB RAM`, `WORKER_CONCURRENCY=4`, `k6 v0.54.0`, [Workflow Run `#51611720349`](https://github.com/k-satya-2400031153/JudgeForge/actions/runs/51611720349)):*
 
-| Scenario | Command | Target Assertion | Measured Result |
+| Scenario | Command | Target Assertion | Measured Result (Live 7-Container Stack) |
 | --- | --- | --- | --- |
-| 60 Concurrent Multi-Language Submissions (Python, C++17, Java 21) | `k6 run load-tests/concurrent_submissions.js` | Accept p95 `< 500 ms`, `>= 58/60 ACCEPTED`, `< 2%` errors | `[Pending k6-benchmarks.yml run]` |
-| Sliding-Window Rate Limiter Burst (`36` rapid hits from 1 IP) | `k6 run load-tests/concurrent_submissions.js` | `>= 5 × HTTP 429` with numeric `Retry-After` | `[Pending k6-benchmarks.yml run]` |
+| **60 Concurrent Multi-Language Submissions** (`12 VUs × 5`, Python / C++17 / Java 21 full 6-test runs) | `k6 run load-tests/concurrent_submissions.js` | Accept p95 `< 500 ms`, `>= 58/60 ACCEPTED`, `< 2%` errors | **PASS** — Accept latency: `p50 11.41 ms`, **`p95 113.41 ms`**, `avg 26.17 ms` · Verdicts: **`60 / 60 ACCEPTED` (`100%`)** · HTTP errors: **`0.00%`** (`0 / 2,271`, `216 / 216` checks) · Full 6-test queue+sandbox drain: `p50 8.94 s`, `p95 14.74 s` (`1.20` full multi-lang submissions/s on 4 vCPUs) |
+| **Sliding-Window Rate Limiter Burst** (`36` rapid hits from 1 IP, limit `30/min`) | `k6 run load-tests/concurrent_submissions.js` | `>= 5 × HTTP 429` with numeric `Retry-After` | **PASS** — Strictly **`30 × 202 Accepted`**, **`6 × 429 Too Many Requests`** (`judgeforge_rate_limit_rejections_total = 6`), every `429` verified with numeric `Retry-After` |
+| **Prometheus Sandbox & Reliability Audit** (`506` ephemeral containers across `107` total jobs) | `curl http://localhost:9101/metrics` | `0` DLQ failures, `0` orphan containers | **PASS** — Avg container run time: **C++17 `137 ms`** (`128` runs), **Python `184 ms`** (`199` runs), **Java 21 `239 ms`** (`132` runs) · **`judgeforge_dlq_jobs_total = 0`** · **`ORPHAN_CONTAINERS = 0`** |
 
 ---
 
