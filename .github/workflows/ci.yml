@@ -1,0 +1,109 @@
+name: JudgeForge CI & Adversarial Security Suite
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+jobs:
+  api-tests:
+    name: API Typecheck, Unit & WebSocket Tests
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: api
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+          cache: npm
+          cache-dependency-path: api/package-lock.json
+      - run: npm ci
+      - run: npm run typecheck
+      - run: npm test
+      - run: npm run build
+
+  worker-tests:
+    name: Worker Typecheck, Sandbox Flag & Verdict Engine Tests
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: worker
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+          cache: npm
+          cache-dependency-path: worker/package-lock.json
+      - run: npm ci
+      - run: npm run typecheck
+      - run: npm test
+      - run: npm run build
+
+  frontend-build:
+    name: React 19 + Monaco Production Build
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: frontend
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - run: npm ci
+      - run: npm run build
+
+  live-sandbox-security-e2e:
+    name: Live Docker Sandbox — 5-Attack Security Suite & Multi-Lang E2E
+    runs-on: ubuntu-latest
+    needs: [api-tests, worker-tests, frontend-build]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+
+      - name: Validate docker-compose.yml
+        run: docker compose config -q
+
+      - name: Build hardened Alpine runner images (Python, C++17, Java 21)
+        run: bash scripts/build-runners.sh
+
+      - name: Boot Postgres, Redis, API & Worker stack
+        run: docker compose up -d --build postgres redis api worker
+
+      - name: Wait for API & Worker health checks
+        run: |
+          for i in $(seq 1 40); do
+            if curl -fsS http://localhost:4000/api/health >/dev/null && curl -fsS http://localhost:9101/health >/dev/null; then
+              echo "API and Worker healthy after ${i} checks"
+              break
+            fi
+            sleep 2
+          done
+          curl -fsS http://localhost:4000/api/health
+          echo ""
+          curl -fsS http://localhost:9101/health
+          echo ""
+
+      - name: Run 5-Attack Adversarial Security Suite & Python/C++/Java E2E
+        run: API_URL=http://localhost:4000 node security-tests/run_security_suite.mjs
+
+      - name: Validate Frontend Docker image build
+        run: docker compose build frontend
+
+      - name: Dump logs on failure
+        if: failure()
+        run: |
+          docker compose ps
+          docker compose logs --tail=200 api worker
+
+      - name: Tear down Compose stack
+        if: always()
+        run: docker compose down -v

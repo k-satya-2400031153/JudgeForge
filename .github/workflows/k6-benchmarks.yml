@@ -1,0 +1,82 @@
+name: JudgeForge — Live Full-Stack k6 & Security Benchmarks
+
+on:
+  workflow_dispatch:
+
+jobs:
+  live-benchmarks:
+    name: Full 7-Container Stack + Security Suite + k6 Load Benchmarks
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+
+      - name: Record Runner Hardware Specs
+        run: |
+          echo "=== RUNNER SPECS ==="
+          echo "CPU_CORES=$(nproc)"
+          echo "CPU_MODEL=$(lscpu | awk -F: '/Model name/{gsub(/^ +/,"",$2); print $2; exit}')"
+          echo "RAM_TOTAL=$(free -h | awk '/^Mem:/{print $2}')"
+
+      - name: Build Alpine Runner Images
+        run: bash scripts/build-runners.sh
+
+      - name: Boot Complete 7-Container Compose Stack
+        run: docker compose up -d --build
+
+      - name: Wait for All Health Endpoints & Prometheus Targets
+        run: |
+          for i in $(seq 1 45); do
+            if curl -fsS http://localhost:4000/api/health >/dev/null \
+              && curl -fsS http://localhost:9101/health >/dev/null \
+              && curl -fsS http://localhost:80/ >/dev/null \
+              && curl -fsS http://localhost:9090/-/ready >/dev/null \
+              && curl -fsS http://localhost:3000/api/health >/dev/null; then
+              echo "All 7 services healthy after ${i} checks"
+              break
+            fi
+            sleep 2
+          done
+          echo "=== DOCKER COMPOSE PS ==="
+          docker compose ps
+          sleep 6
+          echo "=== PROMETHEUS TARGETS ==="
+          curl -fsS http://localhost:9090/api/v1/targets | jq '[.data.activeTargets[] | {job: .labels.job, health: .health}]'
+
+      - name: Install k6 v0.54.0
+        run: |
+          K6_VER="v0.54.0"
+          curl -fsSL "https://github.com/grafana/k6/releases/download/${K6_VER}/k6-${K6_VER}-linux-amd64.tar.gz" -o /tmp/k6.tar.gz
+          tar -xzf /tmp/k6.tar.gz -C /tmp
+          sudo mv "/tmp/k6-${K6_VER}-linux-amd64/k6" /usr/local/bin/k6
+          k6 version
+
+      - name: Run 5-Attack Adversarial Security & Multi-Lang E2E Suite
+        run: API_URL=http://localhost:4000 node security-tests/run_security_suite.mjs
+
+      - name: Run k6 Concurrent Multi-Language Load & Rate-Limit Benchmark
+        run: BASE_URL=http://localhost:4000 k6 run --summary-export=/tmp/k6-judge.json load-tests/concurrent_submissions.js
+
+      - name: Export Benchmark JSON, Prometheus Metrics & Orphan Audit
+        run: |
+          echo "=== K6_JUDGE_JSON ==="
+          cat /tmp/k6-judge.json
+          echo ""
+          echo "=== API PROMETHEUS METRICS ==="
+          curl -fsS http://localhost:4000/metrics | grep -E "^judgeforge_" || true
+          echo "=== WORKER PROMETHEUS METRICS ==="
+          curl -fsS http://localhost:9101/metrics | grep -E "^judgeforge_" || true
+          echo "=== ORPHAN SANDBOX CONTAINERS ==="
+          echo "ORPHAN_CONTAINERS=$(docker ps -aq --filter label=judgeforge.sandbox=true | wc -l)"
+
+      - name: Dump Logs on Failure
+        if: failure()
+        run: |
+          docker compose ps
+          docker compose logs --tail=200 api worker
+
+      - name: Tear Down Stack
+        if: always()
+        run: docker compose down -v

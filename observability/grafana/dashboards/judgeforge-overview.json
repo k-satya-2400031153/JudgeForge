@@ -1,0 +1,91 @@
+{
+  "uid": "judgeforge-overview",
+  "title": "JudgeForge — Sandboxed Online Judge Overview",
+  "schemaVersion": 39,
+  "version": 1,
+  "refresh": "5s",
+  "time": { "from": "now-15m", "to": "now" },
+  "panels": [
+    {
+      "id": 1,
+      "type": "timeseries",
+      "title": "API Request Rate (req/s)",
+      "gridPos": { "x": 0, "y": 0, "w": 8, "h": 7 },
+      "targets": [
+        {
+          "expr": "sum(rate(judgeforge_http_request_duration_seconds_count[1m])) by (route)",
+          "legendFormat": "{{route}}"
+        }
+      ]
+    },
+    {
+      "id": 2,
+      "type": "timeseries",
+      "title": "API HTTP p95 Latency (s)",
+      "gridPos": { "x": 8, "y": 0, "w": 8, "h": 7 },
+      "targets": [
+        {
+          "expr": "histogram_quantile(0.95, sum(rate(judgeforge_http_request_duration_seconds_bucket[1m])) by (le, route))",
+          "legendFormat": "p95 {{route}}"
+        }
+      ]
+    },
+    {
+      "id": 3,
+      "type": "stat",
+      "title": "Queue Depth & Active Workers",
+      "gridPos": { "x": 16, "y": 0, "w": 8, "h": 7 },
+      "targets": [
+        { "expr": "judgeforge_queue_depth", "legendFormat": "Queue Depth" },
+        { "expr": "judgeforge_active_workers", "legendFormat": "Active Workers" },
+        { "expr": "judgeforge_ws_connections_active", "legendFormat": "Active WS" }
+      ]
+    },
+    {
+      "id": 4,
+      "type": "timeseries",
+      "title": "Sandbox Container Execution p95 (s)",
+      "gridPos": { "x": 0, "y": 7, "w": 12, "h": 7 },
+      "targets": [
+        {
+          "expr": "histogram_quantile(0.95, sum(rate(judgeforge_container_duration_seconds_bucket[5m])) by (le, language, phase))",
+          "legendFormat": "{{language}} ({{phase}})"
+        }
+      ]
+    },
+    {
+      "id": 5,
+      "type": "timeseries",
+      "title": "Queue Wait p95 (s)",
+      "gridPos": { "x": 12, "y": 7, "w": 12, "h": 7 },
+      "targets": [
+        {
+          "expr": "histogram_quantile(0.95, sum(rate(judgeforge_queue_wait_seconds_bucket[5m])) by (le))",
+          "legendFormat": "Queue Wait p95"
+        }
+      ]
+    },
+    {
+      "id": 6,
+      "type": "bargauge",
+      "title": "Judged Verdicts Breakdown",
+      "gridPos": { "x": 0, "y": 14, "w": 12, "h": 7 },
+      "targets": [
+        {
+          "expr": "sum(judgeforge_worker_jobs_total) by (verdict)",
+          "legendFormat": "{{verdict}}"
+        }
+      ]
+    },
+    {
+      "id": 7,
+      "type": "stat",
+      "title": "Rate Limit 429s & Dead-Letter Queue",
+      "gridPos": { "x": 12, "y": 14, "w": 12, "h": 7 },
+      "targets": [
+        { "expr": "judgeforge_rate_limit_rejections_total", "legendFormat": "429 Rate Limited" },
+        { "expr": "judgeforge_dlq_jobs_total", "legendFormat": "DLQ Jobs" }
+      ]
+    }
+  ]
+}
